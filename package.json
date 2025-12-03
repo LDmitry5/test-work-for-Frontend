@@ -1,6 +1,7 @@
 {
   "name": "test-work-for-frontend",
   "private": true,
+  "author": "Dmitry Likhachev",
   "type": "module",
   "version": "0.0.0",
   "scripts": {

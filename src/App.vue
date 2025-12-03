@@ -1,10 +1,7 @@
 <template>
   <v-app>
     <v-app-bar color="white" density="compact">
-      <object
-        class="logo ml-12 mr-4"
-        data="https://storage.yandexcloud.net/forlogo/logo.svg" 
-      />
+      <object class="logo ml-12 mr-4" :data="logoUrl" />
       <v-app-bar-title>Управление задачами</v-app-bar-title>
     </v-app-bar>
 
@@ -16,43 +13,48 @@
               <v-row>
                 <v-col cols="12">
                   <h1 class="text-h4 mb-4">Мои задачи</h1>
-                  
+
                   <div class="filter-section mb-4">
-                    <v-btn 
-                      @click="currentFilter = 'all'"
+                    <v-btn
+                      @click="setFilter('all')"
+                      :variant="currentFilter === 'all' ? 'elevated' : 'tonal'"
                       :class="{ 'bg-primary': currentFilter === 'all' }"
-                      variant="tonal"
                       class="mr-2"
                     >
-                      Все ({{ tasks.length }})
+                      Все ({{ taskStats.total }})
                     </v-btn>
-                    <v-btn 
-                      @click="currentFilter = 'active'"
+                    <v-btn
+                      @click="setFilter('active')"
+                      :variant="
+                        currentFilter === 'active' ? 'elevated' : 'tonal'
+                      "
                       :class="{ 'bg-primary': currentFilter === 'active' }"
-                      variant="tonal"
                       class="mr-2"
                     >
-                      Активные ({{ tasks.filter(t => !t.completed).length }})
+                      Активные ({{ taskStats.active }})
                     </v-btn>
-                    <v-btn 
-                      @click="currentFilter = 'completed'"
+                    <v-btn
+                      @click="setFilter('completed')"
+                      :variant="
+                        currentFilter === 'completed' ? 'elevated' : 'tonal'
+                      "
                       :class="{ 'bg-primary': currentFilter === 'completed' }"
-                      variant="tonal"
                       class="mr-2"
                     >
-                      Завершенные ({{ tasks.filter(t => t.completed).length }})
+                      Завершенные ({{ taskStats.completed }})
                     </v-btn>
                   </div>
 
-                  <v-form @submit.prevent="addTask" class="mb-6">
+                  <v-form @submit.prevent="handleSubmit" class="mb-6">
                     <v-text-field
                       v-model="newTaskTitle"
                       label="Новая задача"
-                      :rules="[value => !!value || 'Введите текст задачи']"
                       variant="outlined"
                       density="comfortable"
                     />
-                    <v-btn type="submit" color="primary" class="mt-2">Добавить</v-btn>
+                    <v-btn type="submit" color="primary" class="mt-2"
+                      >Добавить</v-btn
+                    >
                   </v-form>
 
                   <v-list lines="two" class="elevation-1 rounded">
@@ -64,27 +66,34 @@
                           density="comfortable"
                         />
                       </template>
-                      
-                      <v-list-item-title 
-                        :class="{ 'text-decoration-line-through text-grey': task.completed }"
+
+                      <v-list-item-title
+                        :class="{
+                          'text-decoration-line-through text-grey':
+                            task.completed,
+                        }"
                         class="font-weight-medium"
                       >
                         {{ task.title }}
                       </v-list-item-title>
                       <v-list-item-subtitle>
-                        Создано: {{ formatDate(task.createdAt) }}
-                        | Обновлено: {{ formatDate(task.updatedAt) }}
+                        Создано: {{ formatDate(task.createdAt) }} | Обновлено:
+                        {{ formatDate(task.updatedAt) }}
                         <span v-if="task.completed">
-                          | Завершено: {{ formatTaskDate(task.completedAt) }}
+                          | Завершено: {{ formatDate(task.completedAt) }}
                         </span>
                       </v-list-item-subtitle>
-                      
+
                       <template v-slot:append>
-                        <div v-if="pendingDeletions.has(task.id)" class="deletion-pending">
+                        <div
+                          v-if="pendingDeletions.has(task.id)"
+                          class="deletion-pending"
+                        >
                           <v-chip color="error" size="small" class="mr-2">
-                            Удаление через {{ deletionTimers[task.id]?.timeLeft || 10 }}
+                            Удаление через
+                            {{ deletionTimers[task.id]?.timeLeft || 10 }}
                           </v-chip>
-                          <v-btn 
+                          <v-btn
                             @click="cancelDeletion(task.id)"
                             variant="text"
                             color="warning"
@@ -93,9 +102,9 @@
                             Отмена
                           </v-btn>
                         </div>
-                        <v-btn 
+                        <v-btn
                           v-else
-                          icon 
+                          icon
                           @click="startDeletion(task.id)"
                           variant="text"
                           color="error"
@@ -109,13 +118,17 @@
 
                   <v-card class="mt-6">
                     <v-card-text>
-                      <p>Всего задач: {{ tasks.length }}</p>
-                      <p>Активных: {{ tasks.filter(t => !t.completed).length }}</p>
-                      <p>Завершенных: {{ tasks.filter(t => t.completed).length }}</p>
-                      <p>Процент завершения: 
-                        {{ (tasks.filter(t => t.completed).length / tasks.length * 100).toFixed(1) }}%
+                      <p>Всего задач: {{ taskStats.total }}</p>
+                      <p>Активных: {{ taskStats.active }}</p>
+                      <p>Завершенных: {{ taskStats.completed }}</p>
+                      <p>
+                        Процент завершения:
+                        {{ taskStats.percentage }}%
                       </p>
                     </v-card-text>
+                  </v-card>
+                  <v-card class="mt-6">
+                    <TaskHistory />
                   </v-card>
                 </v-col>
               </v-row>
@@ -128,230 +141,135 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from "vue";
+import { useTasks } from "@/composables/useTasks";
+import TaskHistory from "./components/TaskHistory.vue";
+import { loadFromStorage } from "./utils/storage";
 
-interface DeletionTimer {
-  timerId: number
-  timeLeft: number
+const {
+  tasks,
+  history,
+  filteredTasks,
+  currentFilter,
+  taskStats,
+  addTask,
+  toggleTask,
+  startDeletion,
+  cancelDeletion,
+  pendingDeletions,
+  deletionTimers,
+} = useTasks();
+
+// Локальные состояния
+const newTaskTitle = ref("");
+
+// Вычисляемые свойства
+const logoUrl = computed(
+  () => "https://storage.yandexcloud.net/forlogo/logo.svg"
+);
+
+// Методы
+const setFilter = (filter: "all" | "active" | "completed") => {
+  currentFilter.value = filter;
+};
+
+async function handleSubmit() {
+  addTask(newTaskTitle.value);
+  newTaskTitle.value = "";
 }
-
-const tasks = ref<any[]>([])
-const userTasks = ref<any[]>([])
-const newTaskTitle = ref('')
-const currentFilter = ref<'all' | 'active' | 'completed'>('all')
-const userFilter = ref<'all' | 'active'>('all')
-const pendingDeletions = ref<Set<number>>(new Set())
-const deletionTimers = ref<Record<number, DeletionTimer>>({})
 
 const formatDate = (date: Date | null) => {
-  if (!date) return '—'
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  }).format(new Date(date))
-}
-
-const getCompletionPercentage = () => {
-  if (tasks.value.length === 0) return 0
-  const completed = tasks.value.filter(t => t.completed).length
-  return (completed / tasks.value.length * 100).toFixed(1)
-}
-
-const calculateCompletionRate = () => {
-  if (userTasks.value.length === 0) return 0
-  const completed = userTasks.value.filter(t => t.completed).length
-  return (completed / userTasks.value.length * 100).toFixed(1)
-}
-
-const filteredTasks = computed(() => {
-  switch (currentFilter.value) {
-    case 'active':
-      return tasks.value.filter(t => !t.completed)
-    case 'completed':
-      return tasks.value.filter(t => t.completed)
-    default:
-      return tasks.value
-  }
-})
-
-const filteredUserTasks = computed(() => {
-  if (userFilter.value === 'active') {
-    return userTasks.value.filter(t => !t.completed)
-  }
-  return userTasks.value
-})
-
-const taskStats = computed(() => {
-  console.log('Пересчет taskStats')
-  const total = tasks.value.length
-  const active = tasks.value.filter(t => !t.completed).length
-  const completed = tasks.value.filter(t => t.completed).length
-  const percentage = total > 0 ? (completed / total * 100).toFixed(1) : '0'
-  return { total, active, completed, percentage }
-})
-
-const loadTasks = async () => {
-  await new Promise(resolve => setTimeout(resolve, 300))
-  tasks.value = [
-    {
-      id: 1,
-      title: 'Изучить Vue 3 Composition API',
-      completed: true,
-      createdAt: new Date('2024-01-15'),
-      updatedAt: new Date('2024-01-20'),
-      completedAt: new Date('2024-01-20')
-    },
-    {
-      id: 2,
-      title: 'Написать тестовое задание',
-      completed: false,
-      createdAt: new Date('2024-02-01'),
-      updatedAt: new Date('2024-02-01'),
-      completedAt: null
-    },
-    {
-      id: 3,
-      title: 'Рефакторинг legacy кода',
-      completed: false,
-      createdAt: new Date('2024-02-10'),
-      updatedAt: new Date('2024-02-10'),
-      completedAt: null
-    },
-    {
-      id: 4,
-      title: 'Изучить Pinia и лучшие практики',
-      completed: true,
-      createdAt: new Date('2024-01-25'),
-      updatedAt: new Date('2024-01-30'),
-      completedAt: new Date('2024-01-30')
-    }
-  ]
-}
-
-const loadUserTasks = async () => {
-  await new Promise(resolve => setTimeout(resolve, 200))
-  userTasks.value = [
-    {
-      id: 101,
-      title: 'Подготовить отчет',
-      completed: true,
-      createdAt: new Date('2024-02-01T10:00:00'),
-      completedAt: new Date('2024-02-05T15:30:00')
-    },
-    {
-      id: 102,
-      title: 'Создать презентацию',
-      completed: false,
-      createdAt: new Date('2024-02-10T09:15:00'),
-      completedAt: null
-    },
-    {
-      id: 103,
-      title: 'Провести митинг',
-      completed: false,
-      createdAt: new Date('2024-02-12T11:00:00'),
-      completedAt: null
-    },
-    {
-      id: 104,
-      title: 'Код ревью',
-      completed: true,
-      createdAt: new Date('2024-02-08T14:20:00'),
-      completedAt: new Date('2024-02-09T16:45:00')
-    }
-  ]
-}
-
-const formatTaskDate = (date: Date | null) => {
-  if (!date) return '—'
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  }).format(new Date(date))
-}
-
-const addTask = () => {
-  if (!newTaskTitle.value.trim()) return
-  
-  const newTask: any = {
-    id: Date.now(),
-    title: newTaskTitle.value,
-    completed: false,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    completedAt: null
-  }
-  
-  tasks.value.push(newTask)
-  newTaskTitle.value = ''
-}
-
-const toggleTask = (id: number) => {
-  const task = tasks.value.find(t => t.id === id)
-  if (task) {
-    task.completed = !task.completed
-    task.updatedAt = new Date()
-    task.completedAt = task.completed ? new Date() : null
-  }
-}
-
-const startDeletion = (id: number) => {
-  pendingDeletions.value.add(id)
-  
-  const timerId = window.setInterval(() => {
-    if (deletionTimers.value[id]) {
-      deletionTimers.value[id].timeLeft--
-      
-      if (deletionTimers.value[id].timeLeft <= 0) {
-        tasks.value = tasks.value.filter(t => t.id !== id)
-        pendingDeletions.value.delete(id)
-        
-        const timer = deletionTimers.value[id]
-        if (timer) {
-          clearInterval(timer.timerId)
-          delete deletionTimers.value[id]
-        }
-      }
-    }
-  }, 1000)
-  
-  deletionTimers.value[id] = {
-    timerId,
-    timeLeft: 10
-  }
-}
-
-const cancelDeletion = (id: number) => {
-  pendingDeletions.value.delete(id)
-  
-  const timer = deletionTimers.value[id]
-  if (timer) {
-    delete deletionTimers.value[id]
-    
-  }
-}
-
-const handleKeyPress = () => {
-  console.log('Key pressed')
-}
-
-const handleResize = () => {
-  console.log('Resize event')
-}
-
-window.addEventListener('keypress', handleKeyPress)
-window.addEventListener('resize', handleResize)
+  if (!date) return "—";
+  return new Intl.DateTimeFormat("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(date));
+};
 
 onMounted(() => {
-  loadTasks()
-  loadUserTasks()
-})
+  const savedData = loadFromStorage();
+  if (savedData?.tasks && savedData.tasks.length > 0) {
+    tasks.value = savedData.tasks;
+    history.value = savedData.history || [];
+  } else {
+    tasks.value = [
+      {
+        id: "1",
+        title: "Изучить Vue 3 Composition API",
+        completed: true,
+        createdAt: new Date("2024-01-15"),
+        updatedAt: new Date("2024-01-20"),
+        completedAt: new Date("2024-01-20"),
+      },
+      {
+        id: "2",
+        title: "Написать тестовое задание",
+        completed: false,
+        createdAt: new Date("2024-02-01"),
+        updatedAt: new Date("2024-02-01"),
+        completedAt: null,
+      },
+      {
+        id: "3",
+        title: "Рефакторинг legacy кода",
+        completed: false,
+        createdAt: new Date("2024-02-10"),
+        updatedAt: new Date("2024-02-10"),
+        completedAt: null,
+      },
+      {
+        id: "4",
+        title: "Изучить Pinia и лучшие практики",
+        completed: true,
+        createdAt: new Date("2024-01-25"),
+        updatedAt: new Date("2024-01-30"),
+        completedAt: new Date("2024-01-30"),
+      },
+      {
+        id: "101",
+        title: "Подготовить отчет",
+        completed: true,
+        createdAt: new Date("2024-02-01T10:00:00"),
+        updatedAt: null,
+        completedAt: new Date("2024-02-05T15:30:00"),
+      },
+      {
+        id: "102",
+        title: "Создать презентацию",
+        completed: false,
+        createdAt: new Date("2024-02-10T09:15:00"),
+        updatedAt: null,
+        completedAt: null,
+      },
+      {
+        id: "103",
+        title: "Провести митинг",
+        completed: false,
+        createdAt: new Date("2024-02-12T11:00:00"),
+        updatedAt: null,
+        completedAt: null,
+      },
+      {
+        id: "104",
+        title: "Код ревью",
+        completed: true,
+        createdAt: new Date("2024-02-08T14:20:00"),
+        updatedAt: null,
+        completedAt: new Date("2024-02-09T16:45:00"),
+      },
+    ];
+  }
+});
+
+onUnmounted(() => {
+  // Очистка таймеров при уничтожении компонента
+  Object.values(deletionTimers.value).forEach((timer) => {
+    clearInterval(timer.timerId);
+  });
+});
 </script>
 
 <style scoped>
@@ -380,7 +298,7 @@ onMounted(() => {
     flex-direction: column;
     align-items: flex-start;
   }
-  
+
   .filter-section button {
     width: 100%;
     margin-bottom: 8px;
